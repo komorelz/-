@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(mkdir -p model rag retriever api scripts)",
+      "Bash(touch model/__init__.py rag/__init__.py retriever/__init__.py api/__init__.py)"
+    ]
+  }
+}

@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+*.egg
+.env
+.venv/
+venv/
+
+# Node
+node_modules/
+frontend/node_modules/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Data
+data/
+*.db
+
+# Temp test files
+.curl_*.json
+/tmp/
+
+# Claude (local config only, keep CLAUDE.md)
+.claude/projects/
+.claude/skills/
+.claude/plans/
+.claude/worktrees/
