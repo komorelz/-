@@ -2,7 +2,20 @@
   "permissions": {
     "allow": [
       "Bash(mkdir -p model rag retriever api scripts)",
-      "Bash(touch model/__init__.py rag/__init__.py retriever/__init__.py api/__init__.py)"
+      "Bash(touch model/__init__.py rag/__init__.py retriever/__init__.py api/__init__.py)",
+      "Bash(gh auth *)",
+      "PowerShell(git config *)",
+      "PowerShell(ssh -T git@github.com 2>&1)",
+      "PowerShell(curl *)",
+      "PowerShell(curl.exe -s -o NUL -w \"%{http_code}\" \"https://api.github.com/repos/komorelz/%E5%A4%A7%E4%B8%89%E5%AE%9E%E8%AE%AD%E7%94%B5%E5%95%86%E7%B3%BB%E7%BB%9F\" 2>$null)",
+      "PowerShell(git ls-remote *)",
+      "PowerShell($env:GITHUB_TOKEN; $env:GH_TOKEN; $env:GITHUB_PAT 2>$null)",
+      "PowerShell(Get-Command *)",
+      "PowerShell(ssh -T git@github.com \"api -X PATCH /repos/komorelz/- -F name=ecommerce-training-system\" 2>&1)",
+      "PowerShell(Get-ChildItem *)",
+      "PowerShell(git credential *)",
+      "PowerShell(git credential-manager *)",
+      "PowerShell(curl.exe -s -X PATCH -H \"Accept: application/vnd.github.v3+json\" \"https://api.github.com/repos/komorelz/-\" -d \"{\\\\\"name\\\\\":\\\\\"ecommerce-training-system\\\\\"}\" 2>$null)"
     ]
   }
 }

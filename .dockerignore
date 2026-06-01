@@ -1,0 +1,51 @@
+# 版本控制
+.git
+.gitignore
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+venv/
+.venv/
+*.egg-info/
+
+# Node.js / 前端
+frontend/node_modules/
+node_modules/
+
+# 数据与日志
+data/
+*.log
+agent.log
+agent_stdout.log
+agent_stderr.log
+
+# 环境文件（敏感信息不在镜像中）
+.env
+shop-service/.env
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# 构建产物（前端将在 nginx 中单独挂载）
+frontend/dist/
+
+# 文档与临时文件
+docs/
+开发文档/
+*.md
+!.env.example
+
+# 测试
+.pytest_cache/
+.coverage
+htmlcov/
+test_*.py

@@ -1,0 +1,47 @@
+version: "3.8"
+
+services:
+  shop-db:
+    image: postgres:15-alpine
+    container_name: shop-db
+    environment:
+      POSTGRES_DB: ${DB_NAME:-shop_service}
+      POSTGRES_USER: ${DB_USER:-shop}
+      POSTGRES_PASSWORD: ${DB_PASS:-shop123456}
+    ports:
+      - "15433:5432"
+    volumes:
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-shop} -d ${DB_NAME:-shop_service}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  shop-redis:
+    image: redis:7-alpine
+    container_name: shop-redis
+    ports:
+      - "16379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  shop-service:
+    build: .
+    container_name: shop-service
+    ports:
+      - "${SERVICE_PORT:-8001}:8001"
+    env_file:
+      - .env
+    depends_on:
+      shop-db:
+        condition: service_healthy
+      shop-redis:
+        condition: service_healthy
+
+volumes:
+  pgdata:

@@ -35,3 +35,29 @@ data/
 .claude/skills/
 .claude/plans/
 .claude/worktrees/
+
+# Logs
+agent.log
+agent_stdout.log
+agent_stderr.log
+
+# Build artifacts
+frontend/tsconfig.tsbuildinfo
+
+# Temp tool directories
+.gh_tmp/
+.workbuddy/
+
+# Chinese-named residual files
+手动测试报告.md
+智能客服/
+电商系统/
+综合需求大纲.md
+
+# frontend-shop (build outputs & node_modules)
+frontend-shop/dist/
+frontend-shop/node_modules/
+frontend-shop/tsconfig.tsbuildinfo
+
+# Windows reserved name (can't be tracked on Windows)
+frontend-shop/nul

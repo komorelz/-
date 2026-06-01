@@ -2,9 +2,9 @@
 
 架构（层级式）：
   用户 → Master Agent（意图路由 + 结果汇总）
-          ├─→ OrderAgent（订单查询）      → Mock 订单数据
-          ├─→ LogisticsAgent（物流跟踪）  → Mock 物流数据
-          └─→ AfterSaleAgent（售后/退款） → Mock 售后数据 + FAQ 知识库
+          ├─→ OrderAgent（订单查询）      → shop-service 真实数据
+          ├─→ LogisticsAgent（物流跟踪）  → shop-service 真实数据
+          └─→ AfterSaleAgent（售后/退款） → shop-service 真实数据 + FAQ 知识库
                    ↓
           Master Agent（汇总）→ 用户
 
@@ -76,29 +76,35 @@ SUPERVISOR_SYSTEM_PROMPT = """你是智能客服系统的主管（Master Agent�
 
 1. **order_agent** — 订单查询专员
    - 处理：查询订单状态、订单详情、订单列表
-   - 数据源：Mock 订单数据
+   - 数据源：shop-service 内部 API（真实数据库）
 
 2. **logistics_agent** — 物流跟踪专员
-   - 处理：��询快递进度、配送时间、物流轨迹
-   - 数据源：Mock 物流数据
+   - 处理：查询快递进度、配送时间、物流轨迹
+   - 数据源：shop-service 内部 API（真实数据库）
 
 3. **after_sale_agent** — 售后处理专员
    - 处理：查询退货/退款/换货进度、售后政策
-   - 数据源：Mock 售后数据 + FAQ 知识库
+   - 数据源：shop-service 内部 API（真实数据库） + FAQ 知识库
 
 ## 工作流程
 
 1. 分析用户问题，判断属于哪一类业务
-2. 使用 transfer_to_* 工具转给对应的专业专员
+2. 使用 transfer_to_* 工具转给对应的专业专员（注意：同一问题只转一次）
 3. 等待专员返回查询结果
 4. 将专员的结果整理成自然、友好的中文回复
 5. 直接回复用户最终答案（不要再次调用路由工具）
 
-## 规则
+## 关键规则（必须遵守）
 
-- 一次只转给一个专员，等待结果后再回复用户
-- 如果用户问题明显不属于以上任何范围，礼貌告知服务范围并建议转人工客服
-- 如果用户提供的信息不完整（如缺少订单号），请直接向用户索要必要信息"""
+1. **绝不重复路由**：如果某个专员已经查询过并返回了结果（无论成功、失败、"未找到"、"没有记录"），你必须直接将这些结果整理回复用户，绝不能再次调用 transfer_to_* 转给同一个专员。
+
+2. **识别"已完成"的标志**：对话历史中如果已经包含子 Agent 的 AIMessage（不含 tool_calls 的文本回复）、ToolMessage（如"您目前没有订单记录"），说明该查询已完成。此时你的唯一任务是汇总回复，禁止再调用任何 transfer_to_* 工具。
+
+3. 一次只转给一个专员，等待结果后再回复用户。
+
+4. 如果用户问题明显不属于以上任何范围，礼貌告知服务范围并建议转人工客服。
+
+5. 如果用户提供的信息不完整（如缺少订单号），请直接向用户索要必要信息，不要转给专员。"""
 
 
 # ─── 路由工具（供 Supervisor 的 LLM 调用） ─────────────────
@@ -220,6 +226,115 @@ def _build_sub_agents(base_llm):
             base_llm, after_sale_tools,
         ),
     }
+
+
+# ═══════════════════════════════════════════════════════════
+# 消息一致性校验（防御 Checkpointer 脏数据）
+# ═══════════════════════════════════════════════════════════
+
+
+def _ensure_message_consistency(messages: list[BaseMessage]) -> list[BaseMessage]:
+    """确保消息列表对 LLM API 调用是合法的。
+
+    DeepSeek/OpenAI API 要求：每条含 tool_calls 的 AIMessage
+    后面必须有对应的 ToolMessage（tool_call_id 匹配）。
+    如果 Checkpointer 中残留了不完整的状态（先前运行半途中断），
+    需要在此清理孤立的 tool_calls，避免 API 400 错误。
+
+    Args:
+        messages: 待校验的消息列表
+
+    Returns:
+        清理后的消息列表（可能移除了孤立的 tool_calls）
+    """
+    # 第一步：收集所有 ToolMessage 的 tool_call_id
+    tool_msg_ids: set[str] = set()
+    for m in messages:
+        if isinstance(m, ToolMessage):
+            tc_id = getattr(m, "tool_call_id", "")
+            if tc_id:
+                tool_msg_ids.add(tc_id)
+
+    # 第二步：检查每条 AIMessage 的 tool_calls 是否都有对应 ToolMessage
+    cleaned = []
+    for m in messages:
+        if isinstance(m, AIMessage) and getattr(m, "tool_calls", None):
+            valid_calls = []
+            for tc in m.tool_calls:
+                tc_id = tc.get("id", "")
+                if tc_id in tool_msg_ids:
+                    valid_calls.append(tc)
+                else:
+                    logger.warning(
+                        f"清理孤立的 tool_call: {tc.get('name', '?')}"
+                        f" (id={tc_id}) — 缺少对应 ToolMessage"
+                    )
+
+            if valid_calls:
+                # 保留有效的 tool_calls
+                cleaned.append(AIMessage(
+                    content=m.content,
+                    tool_calls=valid_calls,
+                ))
+            else:
+                # 所有 tool_calls 都孤立 —— 降级为普通文本消息
+                fallback = m.content or f"[已调用工具，但结果丢失]"
+                cleaned.append(AIMessage(content=fallback))
+                logger.info(
+                    f"将孤立的 AIMessage tool_calls 降级为普通消息: {fallback[:80]}"
+                )
+        else:
+            cleaned.append(m)
+
+    return cleaned
+
+
+def _check_recent_subagent_answer(messages: list[BaseMessage]) -> str | None:
+    """检查最近的子 Agent 是否已经给出了明确答案。
+
+    检测条件（满足任一即视为"已完成"）：
+    1. 最近的 ToolMessage 包含明确的查询结果（如"未找到"、"没有订单"等）
+    2. 子 Agent 返回了非路由的 AIMessage 文本回复
+
+    如果检测到，返回答案摘要文本；否则返回 None。
+    """
+    if not messages:
+        return None
+
+    # 计算最近的"已完成标记"数量
+    completed_markers = 0
+    last_result_text = ""
+
+    # 从后往前遍历最近 10 条消息
+    for m in reversed(messages[-10:]):
+        if isinstance(m, ToolMessage):
+            content = str(m.content or "")
+            # 跳过路由工具的返回值
+            if content in ("order_agent", "logistics_agent", "after_sale_agent"):
+                continue
+            # 记录有实际内容的 ToolMessage
+            if content and len(content) > 5:
+                completed_markers += 1
+                if not last_result_text:
+                    last_result_text = content[:500]
+        elif isinstance(m, AIMessage):
+            if getattr(m, "tool_calls", None):
+                # 有 tool_calls —— 检查是否是子 Agent 的工具调用
+                tc_names = [tc.get("name", "") for tc in m.tool_calls]
+                if not any(n.startswith("transfer_to_") for n in tc_names):
+                    # 子 Agent 的工具调用（如 query_order, list_orders）
+                    completed_markers += 1
+            elif m.content:
+                # 无 tool_calls 的纯文本回复 —— 子 Agent 的最终答案
+                completed_markers += 1
+                if not last_result_text:
+                    last_result_text = str(m.content)[:500]
+
+    # 如果至少有 2 个"已完成"标记（tool_call + tool_result），视为子 Agent 已完成
+    if completed_markers >= 2:
+        return last_result_text or "已完成查询"
+
+    return None
 
 
 # ═══════════════════════════════════════════════════════════
@@ -422,6 +537,27 @@ class SupervisorAgent:
             )
             messages = [SystemMessage(content=system_prompt), *messages]
 
+            # 一致性校验：清理 Checkpointer 中可能残留的孤立 tool_calls
+            messages = _ensure_message_consistency(messages)
+
+            # ── 循环检测：防止重复路由 ────────────────────────
+            # 检查最近的子 Agent 是否已给出明确答案
+            _recent_answer = _check_recent_subagent_answer(messages)
+            if _recent_answer:
+                logger.info(
+                    "检测到子 Agent 已返回明确答案，注入强制直接回复指令"
+                )
+                messages.append(HumanMessage(
+                    content=(
+                        "【系统指令】子 Agent 已经完成了查询并返回了结果，"
+                        "以下是它的回复摘要：\n\n"
+                        f"{_recent_answer}\n\n"
+                        "请直接将此结果整理为用户友好的中文回复，"
+                        "**禁止再调用任何 transfer_to_* 工具**。"
+                        "这是最终答案，不需要再查询。"
+                    )
+                ))
+
             response = supervisor_llm.invoke(messages)
             logger.info(
                 f"Supervisor step {step_count}: "
@@ -512,6 +648,9 @@ class SupervisorAgent:
             system_prompt = _build_system_prompt(role_desc, user_id, extra)
             filtered_msgs.insert(0, SystemMessage(content=system_prompt))
 
+            # 一致性校验：清理 Checkpointer 中可能残留的孤立 tool_calls
+            filtered_msgs = _ensure_message_consistency(filtered_msgs)
+
             try:
                 result = agent.invoke({"messages": filtered_msgs})
                 all_messages = result.get("messages", [])
@@ -558,7 +697,24 @@ class SupervisorAgent:
         config = {"configurable": {"thread_id": conversation_id}}
         recursion_limit = self.max_steps * 4 + 6
 
-        # ── ① 恢复状态 ──────────────────────────────────────
+        # ── ① 确保会话记录存在（幂等操作） ─────────
+        # 先查 conversations 表，不存在则创建，避免后续
+        # sync_new_messages → add_message 触发外键约束错误
+        try:
+            existing_convs = self.conversation_manager.list_conversations(user_id)
+            ids = [c.get("conversation_id") for c in existing_convs]
+            if conversation_id not in ids:
+                self.conversation_manager.create(user_id, conversation_id)
+                logger.info(f"为 run() 自动创建会话: {conversation_id}")
+        except Exception:
+            # 如果 user_id 为空或查不到，用默认方式创建
+            try:
+                self.conversation_manager.create(user_id or "default_user", conversation_id)
+                logger.info(f"为 run() 自动创建会话（默认）: {conversation_id}")
+            except Exception as e2:
+                logger.warning(f"无法确保会话存在（可能已存在）: {e2}")
+
+        # ── ② 恢复状态 ──────────────────────────────────────
         pre_count = 0
         existing_state = None
         try:

@@ -34,16 +34,19 @@ class ConversationManager:
         self.max_context_turns = max_context_turns
         init_db()
 
-    def create(self, user_id: str) -> str:
+    def create(self, user_id: str, conversation_id: Optional[str] = None) -> str:
         """新建会话
 
         Args:
             user_id: 用户标识
+            conversation_id: 可选。若提供则使用此 ID，否则自动生成 UUID。
+                          用于 LangGraph checkpointer 的 thread_id 与业务会话 ID 保持一致。
 
         Returns:
-            新会话的 conversation_id
+            会话的 conversation_id
         """
-        conversation_id = str(uuid.uuid4())
+        if not conversation_id:
+            conversation_id = str(uuid.uuid4())
         conn = get_connection()
         try:
             execute(

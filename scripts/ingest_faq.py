@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from rag import VectorStore, Embedding
+from infrastructure.rag import VectorStore, Embedding
 
 
 def main():
